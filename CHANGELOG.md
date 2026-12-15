@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [6.4.0] - 2026-12-15
+### Added
+- `ikpls.sklearn.PLS` now keeps all the fitted state that inference needs in public fitted attributes that hold only NumPy arrays, numbers, booleans or None. `fit` sets seven new ones:
+  - `B_`, of shape (n_components, n_features, n_targets): the regression coefficients for every number of components, for `X` and `Y` centered and scaled as `center_X`, `center_Y`, `scale_X` and `scale_Y` select; `B_[a - 1]` predicts with `a` components.
+  - `x_mean_` and `x_std_`, of shape (n_features,), and `y_mean_` and `y_std_`, of shape (n_targets,): the centering and scaling statistics that inference applies, or None when `center_X`, `scale_X`, `center_Y` or `scale_Y`, respectively, is False.
+  - `predict_1d_`: whether `y` was 1D at fit, in which case `predict` returns 1D predictions. It replaces the private `_y_1d`.
+  - `x_scores_`, of shape (n_samples, n_components): the X-scores of the training samples, which Improved Kernel PLS Algorithm #1 computes during the fit; scikit-learn's `PLSRegression` has an attribute of this name. It is None with `algorithm=2` or `sample_weight`; `transform(X)` of the training `X` then gives these scores.
+- The fitted attribute `n_components_`, which `fit` already set, is now documented.
+- `ikpls.sklearn.PLS` estimators pickled by ikpls 6.0.0 to 6.3.0, chemotools' `PLSRegression` among them, are upgraded to these attributes when they are unpickled, so they predict as before. Their `x_scores_` is None, as their inner model does not record whether it was fitted with `sample_weight`; chemotools' `PLSRegression` keeps the `x_scores_` that its own `fit` set.
+
+### Changed
+- Inference (`predict`, `predict_all_components`, `transform`, `inverse_transform`, `score` and `y_rotations_`) is now computed from the public fitted attributes by the code that `ikpls.numpy.PLS` uses, with unchanged results.
+- `_n_features_out`, which `get_feature_names_out` reads, is now a read-only property that returns `n_components_` instead of a private attribute that `fit` sets.
+- `y_rotations_` is now cached outside the estimator until the next successful `fit`, so it is neither pickled nor copied with the estimator.
+- Pickles, also those written by `joblib.dump`, store `B_` and `x_scores_` once each, although the deprecated `inner_` holds them too, as `B` and, unless `x_scores_` is None, `T`.
+
+### Deprecated
+- `ikpls.sklearn.PLS.inner_`, the fitted inner `ikpls.numpy.PLS`, is deprecated and will be removed in 7.0.0. Every access that returns it emits a `FutureWarning`, so chemotools 0.5.0, which reads it twice in each `PLSRegression.fit`, warns twice per fit. Use instead the public fitted attributes `B_`, `x_mean_`, `x_std_`, `y_mean_`, `y_std_`, `x_weights_`, `x_loadings_`, `y_loadings_`, `x_rotations_`, `y_rotations_`, `max_stable_components_` and `x_scores_`; `predict_all_components(X)` for the predictions with every number of components; and `transform(X)` for the X-scores of any data.
+- Unpickling `ikpls.sklearn.PLS` estimators pickled by ikpls 6.0.0 to 6.3.0 will not be supported in 7.0.0. To keep such an estimator, unpickle it with ikpls 6.4 and pickle it again.
+
+### Fixed
+- `ikpls.sklearn.PLS` can now be saved and restored from its constructor parameters and public fitted attributes alone, as tools that save estimators without pickle, such as openmodels, do ([#54](https://github.com/sm00thix/ikpls/issues/54)). Previously, a restored estimator could not predict, as inference needed `inner_` and the private `_y_1d` and `_n_features_out`, which such tools do not save. Now a restored estimator gives the same results as the original.
+
 ## [6.3.0] - 2026-11-04
 ### Added
 - Per-dataset sample weights in `ikpls.fast_cross_validation.jax.PLS.stateless_cross_validate`: `sample_weight` may now be traced by `jax.jit` or `jax.vmap`, e.g. one weight vector per dataset when vmapping over datasets, as in distance-weighted local PLS, where each unknown sample's neighbours are weighted by their distance to it. Previously, traced weights raised a `ValueError`, and only one concrete weight vector, closed over and shared by all datasets, worked, and only under a plain `jax.vmap`. Traced weights cannot be checked inside the traced computation, so check them beforehand, e.g. with `validate_folds` below: they must be non-negative, and each fold's training set needs a non-zero weight when centering or scaling, and more than `ddof` of them when scaling. Invalid traced weights silently give wrong or NaN results. Per-dataset weights cost about the same as no weights: on a GPU, `jax.jit(jax.vmap(stateless_cross_validate))` over 256 datasets of 500 samples and 420 features, with 10 folds and A = 30, takes 344 ms with weights and 341 ms without, and the same memory apart from the weights themselves.

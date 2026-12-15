@@ -71,15 +71,16 @@ autodoc_default_options = {
     # the JAX ``abc.ABC`` base. (Replaces an older ``autodoc-skip-member`` hook;
     # the inner NumPy ``PLS`` no longer subclasses ``BaseEstimator``.)
     #
-    # ``y_rotations_`` (sklearn wrapper) is the one fitted value exposed as a
-    # ``@property`` member; every other fitted attribute (including ``C``) is a plain
-    # instance attribute documented via a numpydoc ``Attributes`` section (the class
-    # docstring for the wrapper, the ``fit`` docstring for the NumPy/JAX classes).
-    # Excluding the property member keeps it documented exactly once, consistently
-    # with its siblings, and avoids a duplicate-object warning.
+    # ``y_rotations_`` and the deprecated ``inner_`` (sklearn wrapper) are the
+    # fitted values exposed as ``@property`` members; every other fitted attribute
+    # (including ``C``) is a plain instance attribute documented via a numpydoc
+    # ``Attributes`` section (the class docstring for the wrapper, the ``fit``
+    # docstring for the NumPy/JAX classes). Excluding the property members keeps
+    # them documented exactly once, consistently with their siblings, and avoids a
+    # duplicate-object warning.
     "exclude-members": (
         "set_fit_request,set_predict_request,set_score_request,"
         "set_transform_request,set_inverse_transform_request,_abc_impl,"
-        "y_rotations_"
+        "y_rotations_,inner_"
     ),
 }
