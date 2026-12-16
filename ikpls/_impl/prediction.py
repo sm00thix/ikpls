@@ -67,6 +67,12 @@ def _fold(
     return True
 
 
+def as_row(stat: Optional[Any]) -> Optional[Any]:
+    """`stat` of shape (n,) as a (1, n) view, the shape that `_fold` requires of a
+    statistic to fold it into the coefficients. None stays None."""
+    return None if stat is None else stat[None, :]
+
+
 def fold_into_coefficients(
     B: Any,
     X_mean: Optional[Any],

@@ -30,6 +30,9 @@ from sklearn.exceptions import NotFittedError
 from ikpls._impl.pls_steps import improved_kernel_pls_inner_loop
 from ikpls._impl.prediction import predict as _predict
 from ikpls._impl.r_y_mapping import _R_Y_Mapping
+from ikpls._impl.transformation import as_2d_array, center_scale, copy_if_shared
+from ikpls._impl.transformation import inverse_transform as _inverse_transform
+from ikpls._impl.transformation import transform as _transform
 
 
 # The last fold model of each instance's previous `cross_validate` call, kept outside the
@@ -175,52 +178,7 @@ class PLS:
         array_converted : Array of shape of input array or None
             Converted input array.
         """
-        if arr is not None:
-            arr = np.asarray(arr, dtype=self.dtype)
-            if arr.ndim == 1:
-                arr = arr.reshape(-1, 1)
-        return arr
-
-    def _copy_arrays(
-        self,
-        copy_X: bool,
-        copy_Y: bool,
-        X: Optional[npt.NDArray[np.floating]] = None,
-        Y: Optional[npt.NDArray[np.floating]] = None,
-    ) -> Tuple[Optional[npt.NDArray[np.floating]], Optional[npt.NDArray[np.floating]]]:
-        """
-        Copies `X and `Y` so that downstream centering and scaling do not modify the
-        input directly but instead work on copies thereof.
-
-        Parameters
-        ----------
-        copy_X: bool
-            Whether to copy `X`.
-
-        copy_Y : bool
-            Whether to copy `Y`.
-
-        X : Array of shape (N, K) or None
-            Predictor variables.
-
-        Y : Array of shape (N, M) or None
-            Response variables.
-
-        Returns
-        -------
-        X_copy : Array of shape (N, K) or None
-            A copy of `X` if it is provided and the following conditions are met:
-            `copy_X` is True, and `X` will be either centered or scaled.
-
-        Y_copy : Array of shape (N, M) or None
-            A copy of `Y` if it is provided and the following conditions are met:
-            `copy_Y` is True, and `Y` will be either centered or scaled.
-        """
-        if copy_X and X is not None and (self.center_X or self.scale_X):
-            X = X.copy()
-        if copy_Y and Y is not None and (self.center_Y or self.scale_Y):
-            Y = Y.copy()
-        return X, Y
+        return as_2d_array(arr, self.dtype)
 
     def _get_input(
         self,
@@ -232,9 +190,9 @@ class PLS:
         Optional[npt.ArrayLike], Optional[npt.ArrayLike], Optional[npt.ArrayLike]
     ]:
         """
-        Applies `self._convert_input_to_array` on `X`, `Y`, and `sample_weight` and then
-        applies `self._copy_arrays` to `X` and `Y`. See those two functions for a
-        description of parameters and return values.
+        Applies `self._convert_input_to_array` on `X`, `Y`, and `sample_weight`, and,
+        if `copy`, copies `X` and `Y` that will be centered or scaled and may share
+        memory with the input (see `ikpls._impl.transformation.copy_if_shared`).
 
         Returns
         -------
@@ -244,13 +202,24 @@ class PLS:
 
         new_X = self._convert_input_to_array(arr=X)
         new_Y = self._convert_input_to_array(arr=Y)
-        copy_X = copy and (np.may_share_memory(new_X, X))
-        copy_Y = copy and (np.may_share_memory(new_Y, Y))
         sample_weight = self._convert_input_to_array(arr=sample_weight)
         if sample_weight is not None:
             self._check_nonnegative_weights(sample_weight=sample_weight)
-        new_X, new_Y = self._copy_arrays(copy_X=copy_X, copy_Y=copy_Y, X=new_X, Y=new_Y)
+        new_X = copy_if_shared(new_X, X, copy and (self.center_X or self.scale_X))
+        new_Y = copy_if_shared(new_Y, Y, copy and (self.center_Y or self.scale_Y))
         return new_X, new_Y, sample_weight
+
+    def _applied_statistics(self) -> Tuple[Optional[npt.NDArray[np.floating]], ...]:
+        """
+        `X_mean`, `X_std`, `Y_mean` and `Y_std`, each None if it is not applied (if
+        `center_X`, `scale_X`, `center_Y` or `scale_Y`, respectively, is False).
+        """
+        return (
+            self.X_mean if self.center_X else None,
+            self.X_std if self.scale_X else None,
+            self.Y_mean if self.center_Y else None,
+            self.Y_std if self.scale_Y else None,
+        )
 
     def _center_scale_X_Y(
         self,
@@ -276,53 +245,11 @@ class PLS:
         Y_centered_scaled : Array of shape (N, M) or None
             Potentially centered and scaled `Y`.
         """
+        X_mean, X_std, Y_mean, Y_std = self._applied_statistics()
         if X is not None:
-            if self.center_X:
-                X -= self.X_mean if self.X_mean is not None else X
-            if self.scale_X:
-                X /= self.X_std if self.X_std is not None else X
+            X = center_scale(X, X_mean, X_std)
         if Y is not None:
-            if self.center_Y:
-                Y -= self.Y_mean if self.Y_mean is not None else Y
-            if self.scale_Y:
-                Y /= self.Y_std if self.Y_std is not None else Y
-        return (X, Y)
-
-    def _un_center_scale_X_Y(
-        self,
-        X: Optional[npt.NDArray[np.floating]] = None,
-        Y: Optional[npt.NDArray[np.floating]] = None,
-    ) -> Tuple[Optional[npt.NDArray[np.floating]], Optional[npt.NDArray[np.floating]]]:
-        """
-        Restores `X` and `Y`to their original scale and location by undoing any
-        centering and scaling.
-
-        Parameters
-        ----------
-        X : Array of shape (N, K) or None
-            Predictor variables.
-
-        Y : Array of shape (N, M) or None
-            Response variables.
-
-        Returns
-        -------
-        X_restored : Array of shape (N, K) or None
-            `X` with any centering and scaling undone.
-
-        Y_restored : Array of shape (N, M) or None
-            `Y` with any centering and scaling undone.
-        """
-        if X is not None:
-            if self.scale_X:
-                X *= self.X_std
-            if self.center_X:
-                X += self.X_mean
-        if Y is not None:
-            if self.scale_Y:
-                Y *= self.Y_std
-            if self.center_Y:
-                Y += self.Y_mean
+            Y = center_scale(Y, Y_mean, Y_std)
         return (X, Y)
 
     def _check_nonnegative_weights(self, sample_weight: npt.NDArray[np.floating]) -> None:
@@ -775,12 +702,19 @@ class PLS:
             )
         if n_components is None:
             n_components = self.A
-        X, Y, _ = self._get_input(copy=True, X=X, Y=Y)
-        X, Y = self._center_scale_X_Y(X=X, Y=Y)
-        if X is not None:
-            T = X @ self.R[:, :n_components]
-        if Y is not None:
-            U = Y @ self.R_Y[n_components]
+        X_mean, X_std, Y_mean, Y_std = self._applied_statistics()
+        T, U = _transform(
+            X,
+            Y,
+            self.R,
+            self.R_Y,
+            n_components,
+            X_mean,
+            X_std,
+            Y_mean,
+            Y_std,
+            self.dtype,
+        )
         if X is not None and Y is not None:
             return T, U
         if X is not None:
@@ -869,21 +803,9 @@ class PLS:
             raise NotFittedError(
                 "This model is not fitted yet, call 'fit' with approriate arguments before 'inverse_transform'."
             )
-        X_reconstructed = None
-        Y_reconstructed = None
-        T = self._convert_input_to_array(arr=T)
-        U = self._convert_input_to_array(arr=U)
-
-        if T is not None:
-            X_components = T.shape[1]
-            X_reconstructed = T @ self.P[:, :X_components].T
-
-        if U is not None:
-            Y_components = U.shape[1]
-            Y_reconstructed = U @ self.Q[:, :Y_components].T
-
-        X_reconstructed, Y_reconstructed = self._un_center_scale_X_Y(
-            X=X_reconstructed, Y=Y_reconstructed
+        X_mean, X_std, Y_mean, Y_std = self._applied_statistics()
+        X_reconstructed, Y_reconstructed = _inverse_transform(
+            T, U, self.P, self.Q, X_mean, X_std, Y_mean, Y_std, self.dtype
         )
 
         if X_reconstructed is not None and Y_reconstructed is not None:

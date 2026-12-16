@@ -95,14 +95,33 @@ def test_y_weights_equal_y_loadings():
         assert np.asarray(m.C).shape == (Y.shape[1], 2)
 
 
+@pytest.mark.parametrize("copy", [True, False])
+def test_numpy_fit_centers_and_scales_in_place_only_without_copy(copy):
+    """With ``copy=False``, ``ikpls.numpy.PLS.fit`` centers and scales ``X`` and
+    ``Y`` of its dtype in place, as documented; with ``copy=True``, it leaves them
+    unchanged."""
+    rng = np.random.default_rng(0)
+    X = rng.standard_normal((20, 5)) + 3.0
+    Y = rng.standard_normal((20, 2)) - 1.0
+    X_fit, Y_fit = X.copy(), Y.copy()
+    pls = NpPLS(copy=copy).fit(X_fit, Y_fit, A=2)
+    if copy:
+        assert_array_equal(X_fit, X)
+        assert_array_equal(Y_fit, Y)
+    else:
+        assert_array_equal(X_fit, (X - pls.X_mean) / pls.X_std)
+        assert_array_equal(Y_fit, (Y - pls.Y_mean) / pls.Y_std)
+
+
 def test_sklearn_wrapper_forwards_params_to_inner():
     """The ikpls.sklearn.PLS wrapper forwards its constructor parameters to the
     inner ikpls.numpy.PLS and produces identical results.
 
     This catches a mismatch between the parameters supplied to the wrapper and
-    those passed to its ``inner_`` model (e.g. a wrong ``algorithm`` or a
-    center/scale flag not forwarded): for each algorithm and center/scale
-    combination the inner model must carry the same parameters, and the wrapper's
+    those passed to the ikpls.numpy.PLS that it fits (e.g. a wrong ``algorithm`` or
+    a center/scale flag not forwarded): for each algorithm and center/scale
+    combination the wrapper's ``B_`` must equal the native model's ``B`` bit for
+    bit, only Algorithm #2 may leave ``x_scores_`` None, and the wrapper's
     predictions must equal the native model's for the same number of components.
     """
     rng = np.random.default_rng(7)
@@ -128,13 +147,8 @@ def test_sklearn_wrapper_forwards_params_to_inner():
             wrapper = SklearnPLS(n_components=A, **kwargs).fit(X, Y)
             native = NpPLS(**kwargs).fit(X, Y, A=A)
 
-            inner = wrapper.inner_
-            assert inner.algorithm == algorithm
-            assert inner.center_X == center_X
-            assert inner.center_Y == center_Y
-            assert inner.scale_X == scale_X
-            assert inner.scale_Y == scale_Y
-            assert inner.ddof == 1
+            assert_array_equal(wrapper.B_, native.B, strict=True)
+            assert (wrapper.x_scores_ is None) is (algorithm == 2)
 
             assert_allclose(
                 np.asarray(wrapper.predict(X)),
@@ -146,7 +160,7 @@ def test_sklearn_wrapper_forwards_params_to_inner():
     # dtype must forward too: a float32 wrapper must build a float32 inner model
     # and expose float32 fitted attributes and transforms.
     wrapper32 = SklearnPLS(n_components=A, dtype=np.float32).fit(X, Y)
-    assert wrapper32.inner_.dtype == np.float32
+    assert wrapper32.B_.dtype == np.float32
     assert wrapper32.coef_.dtype == np.float32
     assert wrapper32.x_weights_.dtype == np.float32
     assert wrapper32.y_rotations_.dtype == np.float32
